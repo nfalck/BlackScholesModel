@@ -1,3 +1,5 @@
+import datetime as dt
+
 def run_scenario(
         portfolio,
         spot_prices: dict,
@@ -6,7 +8,8 @@ def run_scenario(
         spot_change: float = 0.0,
         vol_change: float = 0.0,
         rate_change: float = 0.0,
-        days_forward: int = 0
+        days_forward: int = 0,
+        valuation_date: dt.date | None = None
 ) -> dict:
     """
     Run a market-risk scenario using full portfolio repricing.
@@ -33,8 +36,12 @@ def run_scenario(
     if days_forward < 0:
         raise ValueError("days_forward cannot be negative.")
 
+    if valuation_date is None:
+        valuation_date = dt.date.today()
+
     # Value the portfolio under current market conditions (today)
-    base_results = portfolio.evaluate(spot_prices=spot_prices, rates_by_expiry=rates_by_expiry, vols_by_contract=vols_by_contract, days_forward=0)
+    base_results = portfolio.evaluate(spot_prices=spot_prices, rates_by_expiry=rates_by_expiry, vols_by_contract=vols_by_contract, days_forward=0,
+                                      valuation_date=valuation_date)
 
     base_summary = portfolio.risk_summary(base_results)
 
@@ -51,7 +58,7 @@ def run_scenario(
     }
 
     invalid_vols = {
-        contract: vols_by_contract
+        contract: vol
         for contract, vol in stressed_vols.items()
         if vol <= 0
     }
@@ -69,7 +76,8 @@ def run_scenario(
         spot_prices=stressed_spot_prices,
         rates_by_expiry=stressed_rates,
         vols_by_contract=stressed_vols,
-        days_forward=days_forward
+        days_forward=days_forward,
+        valuation_date=valuation_date
     )
 
     stressed_summary = portfolio.risk_summary(stressed_results)

@@ -1,12 +1,36 @@
 import streamlit as st
 from blackscholes import BlackScholes
-from market_data import get_underlying_price, get_risk_free_rate
+from market_data import get_underlying_price, get_risk_free_rate, get_valuation_date
 import numpy as np
 import matplotlib.pyplot as plt
 from implied_vol import implied_vol_newton
+from demo_provider import get_demo_tickers, get_demo_expiries
+import datetime as dt
 
 st.set_page_config(page_title="Black Scholes Model", layout="wide")
 st.title("Black Scholes Model")
+
+# Initialize market data source
+if "data_source" not in st.session_state:
+    st.session_state["data_source"] = "demo"
+
+data_source = st.sidebar.radio(
+    "Market Data Source",
+    options=["demo", "live"],
+    format_func=lambda source: "Demo Data" if source == "demo" else "Live Data",
+    key="pricing_data_source",
+    index=0 if st.session_state["data_source"] == "demo" else 1
+)
+
+st.session_state["data_source"] = data_source
+
+if data_source == "demo":
+    st.info(
+        f"Demo mode with synthetic market data, "
+        f"Valuation date: {get_valuation_date(data_source)}"
+    )
+else:
+    st.caption("Live mode with market data provided by Yahoo Finance")
 
 # CSS for the Call and Put Values
 st.markdown(
@@ -39,8 +63,17 @@ with st.sidebar:
     manual_r = st.toggle("Manually input risk-free rate", value=False)
 
     st.header("Inputs")
-    ticker = st.text_input("Ticker", "AAPL").strip().upper()
-    expiry = st.text_input("Expiry (YYYY-MM-DD)", "2027-12-19").strip()
+
+    if data_source == "demo":
+        ticker = st.selectbox("Ticker", get_demo_tickers())
+        expiry = st.selectbox("Expiry", get_demo_expiries(ticker), index=1)
+    else:
+        ticker = st.text_input("Ticker", "AAPL").strip().upper()
+
+        default_expiry = (dt.date.today() + dt.timedelta(days=90)).isoformat()
+
+        expiry = st.text_input("Expiry (YYYY-MM-DD)", default_expiry).strip()
+
     K = st.number_input("Strike K", value=200.0, min_value=0.01, step=1.0, format="%.2f")
     vol_guess = st.number_input("Volatility σ (annual, decimal)", value=0.25,
                                 min_value=0.0001, step=0.01, format="%.4f")
@@ -59,23 +92,29 @@ with st.sidebar:
 
 # Black-Scholes Initialization & Creation of Needed Variables for Calculation
 try:
-    bs = BlackScholes(ticker=ticker, expiry=expiry)
+    valuation_date = get_valuation_date(data_source)
+    bs = BlackScholes(ticker=ticker, expiry=expiry, valuation_date=valuation_date)
     if advanced:
         S = float(S_manual)
         T = max(1e-12, float(T_manual))  # to avoid div by 0
-        if manual_r:
-            r = float(r_override)
-        else:
-            r = get_risk_free_rate(T)
     else:
         T = bs.time_to_expiration()
+
+        if T <= 0:
+            raise ValueError("Time to expiration must be positive.")
+
         S = get_underlying_price(ticker=ticker)
-        if manual_r:
-            r = float(r_override)
-        else:
-            r = get_risk_free_rate(T)
+
+    if manual_r:
+        r = float(r_override)
+    else:
+        r = get_risk_free_rate(T)
 except Exception as e:
     st.error(f"Setup error: {e}")
+
+    if data_source == "live":
+        st.info("If live market data is unavailable, switch to Demo Data.")
+
     st.stop()
 
 # Visualization of Inputs

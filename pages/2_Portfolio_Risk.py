@@ -4,9 +4,12 @@ from option_portfolio import OptionPortfolio
 from option_position import OptionPosition
 from scenario import run_scenario
 from pnl_approximation import greek_pnl_approximation
-from market_data import get_underlying_price, get_risk_free_rate
+from market_data import get_underlying_price, get_risk_free_rate, get_valuation_date
 from option_chain import time_to_expiry, get_option_chain, get_expiries
 from market_iv import create_market_vols
+from demo_provider import get_demo_tickers
+from pathlib import Path
+from functools import partial
 import plotly.graph_objects as go
 import numpy as np
 import plotly.express as px
@@ -14,23 +17,23 @@ import plotly.express as px
 
 # Cache data to help with Yahoo Finance's rate limits
 @st.cache_data(ttl=900)
-def cached_spot_price(ticker: str):
-    return get_underlying_price(ticker)
+def cached_spot_price(ticker: str, data_source: str, valuation_date):
+    return get_underlying_price(ticker, data_source)
 
 
 @st.cache_data(ttl=3600)
-def cached_risk_free_rate(T: float):
-    return get_risk_free_rate(T)
+def cached_risk_free_rate(T: float, data_source: str, valuation_date):
+    return get_risk_free_rate(T, data_source)
 
 
 @st.cache_data(ttl=3600)
-def cached_expiries(ticker: str):
-    return get_expiries(ticker)
+def cached_expiries(ticker: str, data_source: str, valuation_date):
+    return get_expiries(ticker, data_source)
 
 
 @st.cache_data(ttl=900)
-def cached_option_chain(ticker: str, expiry: str):
-    return get_option_chain(ticker=ticker, expiry=expiry)
+def cached_option_chain(ticker: str, expiry: str, data_source: str, valuation_date):
+    return get_option_chain(ticker=ticker, expiry=expiry, data_source=data_source)
 
 
 # Formatting
@@ -57,35 +60,60 @@ def portfolio_from_dataframe(df: pd.DataFrame) -> OptionPortfolio:
     return OptionPortfolio(positions)
 
 
-# Default portfolio in the builder
-default_portfolio = pd.DataFrame(
-    [
-        {
-            "ticker": "AAPL",
-            "otype": "call",
-            "strike": 240.0,
-            "expiry": "2027-01-15",
-            "quantity": 10,
-            "multiplier": 100
-        },
-        {
-            "ticker": "AAPL",
-            "otype": "put",
-            "strike": 250.0,
-            "expiry": "2027-01-15",
-            "quantity": -5,
-            "multiplier": 100
-        }
-    ]
-)
-
 st.set_page_config(page_title="Options Portfolio Risk", layout="wide")
 st.title("Options Portfolio Risk")
 st.caption("Portfolio-level valuation, Greeks and scenario analysis.")
 
-# Create a session state to help with functionality for the portfolio builder
-if "portfolio_df" not in st.session_state:
-    st.session_state.portfolio_df = default_portfolio.copy()
+# Initialize market data source
+if "data_source" not in st.session_state:
+    st.session_state["data_source"] = "demo"
+
+data_source = st.sidebar.radio(
+    "Market Data Source",
+    options=["demo", "live"],
+    format_func=lambda source: "Demo Data" if source == "demo" else "Live Data",
+    key="portfolio_data_source",
+    index=0 if st.session_state["data_source"] == "demo" else 1
+)
+
+st.session_state["data_source"] = data_source
+
+valuation_date = get_valuation_date(data_source)
+
+if data_source == "demo":
+    st.info(
+        f"Demo mode with synthetic market data, "
+        f"Valuation date: {valuation_date}"
+    )
+else:
+    st.caption("Live mode with market data provided by Yahoo Finance")
+
+# Default Portfolio
+if data_source == "demo":
+    demo_path = (
+        Path(__file__).resolve().parents[1]
+        / "data"
+        / "demo"
+        / "default_portfolio.csv"
+    )
+
+    default_portfolio = pd.read_csv(demo_path)
+
+else:
+    default_portfolio = pd.DataFrame({
+        "ticker": pd.Series(dtype="str"),
+        "otype": pd.Series(dtype="str"),
+        "strike": pd.Series(dtype="float"),
+        "expiry": pd.Series(dtype="str"),
+        "quantity": pd.Series(dtype="int"),
+        "multiplier": pd.Series(dtype="int")
+    })
+
+# Keep separate portfolios for demo and live modes
+portfolio_key = f"portfolio_df_{data_source}"
+
+if portfolio_key not in st.session_state:
+    st.session_state[portfolio_key] = default_portfolio.copy()
 
 st.subheader("Portfolio Input")
 
@@ -104,18 +132,25 @@ if input_method == "Build Portfolio":
     c1, c2 = st.columns(2)
 
     with c1:
-        contract_ticker = st.text_input(
-            "Ticker",
-            value="AAPL",
-            key="contract_ticker",
-            help="Underlying ticker symbol."
-        ).strip().upper()
+        if data_source == "demo":
+            contract_ticker = st.selectbox(
+                "Ticker",
+                options=get_demo_tickers(),
+                key="demo_contract_ticker"
+            )
+        else:
+            contract_ticker = st.text_input(
+                "Ticker",
+                value="AAPL",
+                key="live_contract_ticker",
+                help="Underlying ticker symbol."
+            ).strip().upper()
 
     available_expiries = []
 
     if contract_ticker:
         try:
-            available_expiries = cached_expiries(contract_ticker)
+            available_expiries = cached_expiries(contract_ticker, data_source, valuation_date)
         except Exception as e:
             st.error(f"Could not retrieve expirations for {contract_ticker}: {e}")
 
@@ -123,15 +158,15 @@ if input_method == "Build Portfolio":
         contract_expiry = st.selectbox(
             "Expiration",
             options=available_expiries,
-            key="contract_expiry",
-            help="Available option expiration dates returned by Yahoo Finance."
+            key="contract_expiry_{data_source}",
+            help="Available option expiration dates for the selected data source."
         )
 
     selection_chain = pd.DataFrame()
 
     if contract_ticker and contract_expiry:
         try:
-            selection_chain = cached_option_chain(contract_ticker, contract_expiry)
+            selection_chain = cached_option_chain(contract_ticker, contract_expiry, data_source, valuation_date)
         except Exception as e:
             st.error(f"Could not retrieve option chain: {e}")
 
@@ -157,7 +192,7 @@ if input_method == "Build Portfolio":
         contract_strike = st.selectbox(
             "Strike",
             options=available_strikes,
-            key="contract_strike",
+            key="contract_strike_{data_source}",
             help=("""
             Available strikes are limited to 80%-120% moneyness. Extreme OTM/ITM contracts are excluded
             because implied volatility estimation can become unstable when Vega is very small.
@@ -203,9 +238,9 @@ if input_method == "Build Portfolio":
             ]
         )
 
-        st.session_state.portfolio_df = pd.concat(
+        st.session_state[portfolio_key] = pd.concat(
             [
-                st.session_state.portfolio_df,
+                st.session_state[portfolio_key],
                 new_position
             ],
             ignore_index=True
@@ -214,10 +249,11 @@ if input_method == "Build Portfolio":
     st.markdown("### Current Portfolio")
 
     if st.button("Reset to Default Portfolio"):
-        st.session_state.portfolio_df = default_portfolio.copy()
+        st.session_state[portfolio_key] = default_portfolio.copy()
     # Portfolio Builder
     edited_df = st.data_editor(
-        st.session_state.portfolio_df,
+        st.session_state[portfolio_key],
+        key = f"portfolio_editor_{data_source}",
         num_rows="dynamic",
         hide_index=True,
         width="stretch",
@@ -258,7 +294,7 @@ if input_method == "Build Portfolio":
         }
     )
 
-    st.session_state.portfolio_df = edited_df.copy()
+    st.session_state[portfolio_key] = edited_df.copy()
     if not edited_df.empty:
         try:
             portfolio = portfolio_from_dataframe(edited_df)
@@ -285,7 +321,7 @@ if portfolio is not None:
 
     for ticker in tickers:
         try:
-            spot_prices[ticker] = cached_spot_price(ticker)
+            spot_prices[ticker] = cached_spot_price(ticker, data_source, valuation_date)
         except Exception as e:
             st.error(f"Could not fetch market price for {ticker}: {e}")
             st.stop()
@@ -297,17 +333,30 @@ if portfolio is not None:
 
     rates_by_expiry = {}
 
-    for expiry in expiries:
+    try:
+        for expiry in expiries:
+            T = time_to_expiry(expiry, data_source)
 
-        T = time_to_expiry(expiry)
+            rates_by_expiry[expiry] = cached_risk_free_rate(
+                T,
+                data_source,
+                valuation_date
+            )
 
-        rates_by_expiry[expiry] = cached_risk_free_rate(T)
+    except Exception as e:
+        st.error(f"Could not retrieve risk-free rates: {e}")
+        st.stop()
 
     try:
+        chain_fetcher = partial(cached_option_chain, data_source=data_source, valuation_date=valuation_date)
         vols_by_contract = create_market_vols(portfolio=portfolio, rates_by_expiry=rates_by_expiry,
-                                              chain_fetcher=cached_option_chain)
+                                              chain_fetcher=chain_fetcher)
     except Exception as e:
         st.error(f"Could not retrieve market implied volatility: {e}")
+
+        if data_source == "live":
+            st.info("Switch to Demo Data if live market data is unavailable.")
+
         st.stop()
 
 # Display Market Data
@@ -324,7 +373,7 @@ if portfolio is not None:
     if portfolio is not None:
         try:
             evaluated = portfolio.evaluate(spot_prices=spot_prices, rates_by_expiry=rates_by_expiry,
-                                           vols_by_contract=vols_by_contract)
+                                           vols_by_contract=vols_by_contract, valuation_date=valuation_date)
 
             summary = portfolio.risk_summary(evaluated)
 
@@ -433,16 +482,21 @@ if portfolio is not None:
     rate_change = rate_shock_bps / 10000
 
 # Run scenarios
-    full_repricing = run_scenario(
-        portfolio=portfolio,
-        spot_prices=spot_prices,
-        rates_by_expiry=rates_by_expiry,
-        vols_by_contract=vols_by_contract,
-        spot_change=spot_change,
-        vol_change=vol_change,
-        rate_change=rate_change,
-        days_forward=days_forward
-    )
+    try:
+        full_repricing = run_scenario(
+            portfolio=portfolio,
+            spot_prices=spot_prices,
+            rates_by_expiry=rates_by_expiry,
+            vols_by_contract=vols_by_contract,
+            spot_change=spot_change,
+            vol_change=vol_change,
+            rate_change=rate_change,
+            days_forward=days_forward,
+            valuation_date=valuation_date
+        )
+    except ValueError as e:
+        st.error(f"Invalid scenario: {e}")
+        st.stop()
 
     approximation = greek_pnl_approximation(
         evaluated_positions=evaluated,
@@ -777,7 +831,8 @@ if portfolio is not None:
                                   rates_by_expiry=rates_by_expiry,
                                   vols_by_contract=vols_by_contract,
                                   spot_change=spot_shock/100,
-                                  vol_change=vol_shock/100)
+                                  vol_change=vol_shock/100,
+                                  valuation_date=valuation_date)
 
             row.append(result["PnL"])
         heatmap_values.append(row)

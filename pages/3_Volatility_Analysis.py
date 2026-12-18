@@ -3,35 +3,62 @@ import plotly.express as px
 from option_chain import (get_expiries, get_option_chain, clean_option_chain,
                           add_calculated_iv, calculate_skew_metrics, time_to_expiry)
 
-from market_data import get_risk_free_rate
+from market_data import get_risk_free_rate, get_valuation_date
+from demo_provider import get_demo_tickers
 
 st.set_page_config(page_title="Volatility Analysis", layout="wide")
 st.title("Volatility Analysis")
 st.caption("View option-chain implied volatility, smile and skew.")
 
+# Initialize market data source
+if "data_source" not in st.session_state:
+    st.session_state["data_source"] = "demo"
+
+data_source = st.sidebar.radio(
+    "Market Data Source",
+    options=["demo", "live"],
+    format_func=lambda source: "Demo Data" if source == "demo" else "Live Data",
+    key="volatility_data_source",
+    index=0 if st.session_state["data_source"] == "demo" else 1
+)
+
+st.session_state["data_source"] = data_source
+
+valuation_date = get_valuation_date(data_source)
+
+if data_source == "demo":
+    st.info(
+        f"Demo mode with synthetic market data, "
+        f"Valuation date: {valuation_date}"
+    )
+else:
+    st.caption("Live mode with market data provided by Yahoo Finance")
+
 # Cache data to help with Yahoo Finance's rate limits
 st.cache_data(ttl=3600)
 
 
-def cached_expiries(ticker: str):
-    return get_expiries(ticker)
+def cached_expiries(ticker: str, data_source: str, valuation_date):
+    return get_expiries(ticker, data_source)
 
 
 @st.cache_data(ttl=900)
-def cached_option_chain(ticker: str, expiry: str):
-    return get_option_chain(ticker=ticker, expiry=expiry)
+def cached_option_chain(ticker: str, expiry: str, data_source: str,
+                        valuation_date):
+    return get_option_chain(ticker=ticker, expiry=expiry, data_source=data_source)
 
 
 @st.cache_data(ttl=3600)
-def cached_risk_free_rate(T: float):
-    return get_risk_free_rate(T)
+def cached_risk_free_rate(T: float, data_source: str, valuation_date):
+    return get_risk_free_rate(T, data_source)
 
 
 @st.cache_data(ttl=900)
-def cached_iv_chain(ticker: str, expiry: str, r: float, max_bid_ask_pct: float, min_open_interest: int):
+def cached_iv_chain(ticker: str, expiry: str, r: float, max_bid_ask_pct: float, min_open_interest: int,
+                    data_source: str, valuation_date):
 
     # Retrieve the option chain
-    chain = cached_option_chain(ticker=ticker, expiry=expiry)
+    chain = cached_option_chain(ticker=ticker, expiry=expiry, data_source=data_source, valuation_date=valuation_date)
 
     # To check whether there are stale/unavailable options to warn the user about
     raw_contracts = len(chain)
@@ -72,19 +99,28 @@ st.subheader("Option Chain")
 # Ticker selection
 c1, c2 = st.columns(2)
 with c1:
-    ticker = st.text_input("Ticker",
-                           value="AAPL",
-                           help="Underlying ticker symbol."
-                           ).strip().upper()
+    if data_source == "demo":
+        ticker = st.selectbox("Ticker", options=get_demo_tickers())
+    else:
+        ticker = st.text_input(
+            "Ticker",
+            value="AAPL",
+            help="Underlying ticker symbol."
+        ).strip().upper()
 
 if not ticker:
     st.info("Enter a ticker to begin.")
     st.stop()
 
 try:
-    expiries = cached_expiries(ticker)
+    expiries = cached_expiries(ticker, data_source, valuation_date)
+
 except Exception as e:
     st.error(f"Could not retrieve option expirations for {ticker}: {e}")
+
+    if data_source == "live":
+        st.info("Switch to Demo Data if live market data is unavailable.")
+
     st.stop()
 
 # Expiry selection
@@ -92,7 +128,8 @@ with c2:
     expiry = st.selectbox(
         "Expiration",
         options=expiries,
-        help="Available option expiration dates returned by Yahoo Finance."
+        index=1 if data_source == "demo" and len(expiries) > 1 else 0,
+        help="Available expiration dates for the selected data source."
     )
 
 # Data cleaning controls
@@ -122,8 +159,8 @@ max_bid_ask_pct = max_spread_pct / 100
 
 # Retrieve maturity and risk-free rate
 try:
-    T = time_to_expiry(expiry)
-    r = cached_risk_free_rate(T)
+    T = time_to_expiry(expiry, data_source)
+    r = cached_risk_free_rate(T, data_source, valuation_date)
 except Exception as e:
     st.error(f"Could not determine maturity/risk-free rate: {e}")
     st.stop()
@@ -134,13 +171,19 @@ try:
                                             expiry=expiry,
                                             r=r,
                                             max_bid_ask_pct=max_bid_ask_pct,
-                                            min_open_interest=min_open_interest)
+                                            min_open_interest=min_open_interest,
+                                            data_source=data_source,
+                                            valuation_date=valuation_date)
 except Exception as e:
     st.error(f"Could not build implied-volatility chain: {e}")
+
+    if data_source == "live":
+        st.info("Switch to Demo Data if live market data is unavailable.")
+
     st.stop()
 
 # Warning of stale/unavailable option quotes
-if quote_stats["zero_quote_pct"] > 0.50:
+if data_source == "live" and quote_stats["zero_quote_pct"] > 0.50:
     st.warning(f"{quote_stats['zero_quote_pct']:.0%} of listed contracts currently have bid = 0 and ask = 0. "
                f"Option quotes may be stale or unavailable outside the underlying market's regular trading hours.")
     st.caption(f"Listed contracts: {quote_stats['raw_contracts']}\n"
@@ -286,6 +329,18 @@ else:
 with st.expander("Methodology & Details"):
     st.markdown(
         """
+        **Market Data Sources**
+
+        Demo mode uses synthetic option prices generated with the
+        Black-Scholes model, including predefined volatility skew, 
+        bid-ask spreads and liquidity assumptions.
+
+        The demo dataset uses a fixed valuation date to ensure
+        reproducible results without requiring external API requests.
+
+        Live mode retrieves market data from Yahoo Finance.
+        
+        
         **Dividends**
         
         The current Black Scholes implementation in this dashboard does not yet include a dividend

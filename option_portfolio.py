@@ -1,6 +1,7 @@
 from option_position import OptionPosition
 from blackscholes import BlackScholes
 import pandas as pd
+import datetime as dt
 
 class OptionPortfolio:
     """
@@ -21,7 +22,8 @@ class OptionPortfolio:
         """
         self.positions.append(position)
 
-    def evaluate(self, spot_prices: dict, rates_by_expiry: dict, vols_by_contract: dict, days_forward: int = 0) -> list[dict]:
+    def evaluate(self, spot_prices: dict, rates_by_expiry: dict, vols_by_contract: dict, days_forward: int = 0,
+                 valuation_date: dt.date | None = None) -> list[dict]:
         """
         Price every option position and calculate position-level risk.
         Args:
@@ -97,7 +99,8 @@ class OptionPortfolio:
 
             bs = BlackScholes(
                 ticker=position.ticker,
-                expiry=position.expiry
+                expiry=position.expiry,
+                valuation_date=valuation_date
             )
 
             # Calculate current time to expiry

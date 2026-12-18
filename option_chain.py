@@ -4,12 +4,12 @@ import yfinance as yf
 import math
 from blackscholes import BlackScholes
 from implied_vol import implied_vol_newton
-from market_data import get_risk_free_rate
-import matplotlib.pyplot as plt
+from demo_provider import get_demo_expiries, get_demo_option_chain
+from market_data import get_risk_free_rate, get_underlying_price, get_valuation_date
 
 
 
-def get_expiries(ticker: str) -> list[str]:
+def get_expiries(ticker: str, data_source: str = "live") -> list[str]:
     """
     Retrieve available option expiration dates for a ticker.
     Args:
@@ -20,6 +20,9 @@ def get_expiries(ticker: str) -> list[str]:
     """
     ticker = ticker.strip().upper()
 
+    if data_source == "demo":
+        return get_demo_expiries(ticker)
+
     stock = yf.Ticker(ticker)
 
     expiries = list(stock.options)
@@ -29,7 +32,7 @@ def get_expiries(ticker: str) -> list[str]:
 
     return expiries
 
-def time_to_expiry(expiry: str) -> float:
+def time_to_expiry(expiry: str, data_source: str = "live") -> float:
     """
     Convert an expiration date into time to expiry in years.
     Args:
@@ -40,15 +43,15 @@ def time_to_expiry(expiry: str) -> float:
 
     """
     expiry_date = dt.date.fromisoformat(expiry)
-    today = dt.date.today()
-    days = (expiry_date - today).days
+    valuation_date = get_valuation_date(data_source)
+    days = (expiry_date - valuation_date).days
 
     if days <= 0:
         raise ValueError(f"Expiration {expiry} has already passed.")
 
     return days / 365.0
 
-def get_option_chain(ticker: str, expiry: str) -> pd.DataFrame:
+def get_option_chain(ticker: str, expiry: str, data_source: str = "live") -> pd.DataFrame:
     """
     Retrieve calls and puts for one expiration date.
     Args:
@@ -60,6 +63,9 @@ def get_option_chain(ticker: str, expiry: str) -> pd.DataFrame:
 
     """
     ticker = ticker.strip().upper()
+
+    if data_source == "demo":
+        return get_demo_option_chain(ticker, expiry)
 
     stock = yf.Ticker(ticker)
 
@@ -85,16 +91,12 @@ def get_option_chain(ticker: str, expiry: str) -> pd.DataFrame:
     options["expiry"] = expiry
 
     # Calculate time to expiry
-    T = time_to_expiry(expiry)
+    T = time_to_expiry(expiry, data_source)
 
     options["T"] = T
 
     # Retrieve current underlying price
-    price_data = stock.history(period="1d")
-    if price_data.empty:
-        raise ValueError(f"Could not retrieve underlying price for {ticker}.")
-
-    spot = float(price_data["Close"].iloc[-1])
+    spot = get_underlying_price(ticker, data_source)
 
     options["spot"] = spot
 

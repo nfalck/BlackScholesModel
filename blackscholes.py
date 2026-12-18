@@ -5,10 +5,12 @@ from typing import Optional
 
 
 class BlackScholes:
-    def __init__(self, ticker: str, expiry: str):
+    def __init__(self, ticker: str, expiry: str, valuation_date: Optional[dt.date] = None):
         # Initialized Variables
         self.ticker = ticker.strip().upper()
         self.expiry = expiry
+        self.valuation_date = valuation_date
+
 
     def time_to_expiration(self) -> float:
         """
@@ -17,8 +19,9 @@ class BlackScholes:
         T (float): time to expiry in years
         """
         expiry_date = dt.date.fromisoformat(self.expiry)  # convert date_string to date
-        today = dt.date.today()
-        T = ((expiry_date - today).days) / 365.0
+        valuation_date = self.valuation_date or dt.date.today()
+
+        T = ((expiry_date - valuation_date).days) / 365.0
         return T
 
     def d1_and_d2(self, S: float, K: float, T: float, r: float, vol: float) -> tuple[float, float]:
