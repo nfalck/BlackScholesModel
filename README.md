@@ -59,10 +59,41 @@ A Streamlit application for option pricing, Greeks, implied volatility, volatili
 of market quotes. Bid/ask data may be stale, zero, or unavailable outside the relevant exchange's
 trading hours, particularly for less liquid contracts.
 
+## Demo Mode & Live Market Data
+
+The dashboard supports two market data sources:
+
+### Demo Mode (Default)
+
+Demo mode provides a fully reproducible environment using synthetic market data generated with the Black-Scholes model.
+
+- Synthetic option chains for AAPL and MSFT.
+
+- Multiple expiration dates and maturity-specific risk-free rates.
+
+- Strike-dependent implied volatility and volatility skew.
+
+- Simulated bid-ask spreads, trading volume and open interest.
+
+- A predefined multi-asset options portfolio.
+
+- A fixed valuation date to ensure consistent pricing and risk calculations.
+
+Demo mode operates independently of external market data APIs, allowing users to explore the dashboard without encountering API rate limits or unavailable market quotes.
+
+All synthetic market data is stored locally in data/demo/.
+
+### Live Mode
+
+Live mode retrieves underlying prices, option chains and risk-free rate proxies through Yahoo Finance.
+
+Market data is cached to reduce unnecessary API requests. Live data availability depends on Yahoo Finance, market trading hours and API rate limits.
+
 ## Planned Improvements
 - Add continuous dividend yield to the Black Scholes model
 - Add additional volatility surface analysis
-- Improve handling of stale and illiquid option chain quotes
+- Improve IV solver robustness
+- Improve handling of stale and illiquid option chain quotes in Live mode
 - Home page explaining the dashboard pages
 - Incorporate pytests for model validation
 
