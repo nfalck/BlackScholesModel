@@ -53,9 +53,9 @@ def greek_pnl_approximation(
 
         vega_pnl += (position["Vega"] * vol_points)
 
-        rho_pnl = (position["Rho"] * rate_points)
+        rho_pnl += (position["Rho"] * rate_points)
 
-        theta_pnl = (position["Theta"] * days_forward)
+        theta_pnl += (position["Theta"] * days_forward)
 
     total_pnl = (delta_pnl + gamma_pnl + vega_pnl + rho_pnl + theta_pnl)
 
