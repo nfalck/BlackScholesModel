@@ -1,0 +1,10 @@
+{
+    "source": "synthetic_black_scholes",
+    "valuation_date": "2026-12-18",
+    "tickers": [
+        "AAPL",
+        "MSFT"
+    ],
+    "number_of_contracts": 204,
+    "description": "Synthetic market data for demonstration purposes."
+}

@@ -1,0 +1,4 @@
+ticker,otype,strike,expiry,quantity,multiplier
+AAPL,call,250.0,2027-03-18,10,100
+AAPL,put,237.5,2027-03-18,-5,100
+MSFT,call,500.0,2027-03-18,3,100
