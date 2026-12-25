@@ -103,12 +103,12 @@ try:
         if T <= 0:
             raise ValueError("Time to expiration must be positive.")
 
-        S = get_underlying_price(ticker=ticker)
+        S = get_underlying_price(ticker=ticker, data_source=data_source)
 
     if manual_r:
         r = float(r_override)
     else:
-        r = get_risk_free_rate(T)
+        r = get_risk_free_rate(T, data_source=data_source)
 except Exception as e:
     st.error(f"Setup error: {e}")
 
